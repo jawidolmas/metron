@@ -72,6 +72,11 @@
       .filter(t => !isNaN(t.d)).sort((a, b) => a.d - b.d);
     if (!all.length) return null;
 
+    // Account-wide numbers use the whole history, whatever period the report covers.
+    const tot = totalsOf(all);
+    const opening = o.opening || 0, held = o.held || 0;
+    const balance = opening + tot.income - tot.spent - held;
+
     const p = pickPeriod(o.mode, all, o.startDay || 1, now);
     const list = o.mode === 'all' ? all : all.filter(t => t.d >= p.from && t.d < p.to);
     if (!list.length) return null;
@@ -115,29 +120,40 @@
       top += 27;
     }
 
-    // Summary boxes
-    const net = sum.income - sum.spent;
+    // Account now: the same balance the app shows, and where it comes from
     const boxes = [
-      ['Weeks', String(weeks.length), ink],
-      ['Transactions', String(list.length), ink],
-      ['Income', '+' + num(sum.income), green],
-      ['Spent', '-' + num(sum.spent), red],
-      ['Net', signed(net), net < 0 ? red : net > 0 ? green : ink]
+      ['Balance now', (balance < 0 ? '-' : '') + num(balance), balance < 0 ? red : ink, true],
+      ['Opening balance', num(opening), ink],
+      ['Income, all time', '+' + num(tot.income), green],
+      ['Spent, all time', '-' + num(tot.spent), red]
     ];
     const gap = 4, bw = (W - 2 * M - gap * (boxes.length - 1)) / boxes.length;
     boxes.forEach((b, i) => {
       const x = M + i * (bw + gap);
-      doc.setFillColor(245, 245, 247);
+      if (b[3]) { doc.setFillColor(236, 236, 240); } else { doc.setFillColor(245, 245, 247); }
       doc.roundedRect(x, top, bw, 18, 2.5, 2.5, 'F');
       text(b[0], x + 4, top + 6.5, 8.5, 'normal', mute);
       text(b[1], x + 4, top + 14, 14, 'bold', b[2]);
     });
+    text('Balance now = opening balance + all income - all spending - money saved and blocked. Opening balance is what you had before your first entry.',
+      M, top + 23.5, 8, 'normal', mute);
+
+    // This report only
+    const net = sum.income - sum.spent;
+    const bits = o.mode === 'all'
+      ? [info.label, weeks.length + (weeks.length === 1 ? ' week' : ' weeks'), list.length + (list.length === 1 ? ' transaction' : ' transactions')]
+      : [info.label, weeks.length + (weeks.length === 1 ? ' week' : ' weeks'), list.length + (list.length === 1 ? ' transaction' : ' transactions'),
+         'Income +' + num(sum.income), 'Spent -' + num(sum.spent), 'Net ' + signed(net)];
+    doc.setFillColor(245, 245, 247);
+    doc.roundedRect(M, top + 29, W - 2 * M, 9, 2, 2, 'F');
+    text('In this report', M + 4, top + 35, 9, 'bold', ink);
+    text(bits.join('     \u00B7     '), M + 4 + 28, top + 35, 9, 'normal', ink);
 
     // Weeks
-    let y = top + 26;
+    let y = top + 47;
     const bottom = H - 16;
     weeks.forEach(w => {
-      if (y + 40 > bottom) { doc.addPage(); y = 16; }
+      if (y + 32 > bottom) { doc.addPage(); y = 16; }
       const t = totalsOf(w.items);
       doc.setFillColor(236, 236, 240);
       doc.roundedRect(M, y, W - 2 * M, 10, 2, 2, 'F');
@@ -189,6 +205,31 @@
       });
       y = doc.lastAutoTable.finalY + 9;
     });
+
+    // Official stamp, only at the very end of the document
+    {
+      const sw = 84, sh = 30, ink2 = [0, 70, 160];
+      if (y + sh + 6 > bottom) { doc.addPage(); y = 16; }
+      const sx = W - M - sw, sy = y + 4;
+      doc.setDrawColor(...ink2);
+      doc.setLineWidth(0.9);
+      doc.roundedRect(sx, sy, sw, sh, 3, 3, 'S');
+      doc.setLineWidth(0.25);
+      doc.roundedRect(sx + 1.6, sy + 1.6, sw - 3.2, sh - 3.2, 2, 2, 'S');
+      // The Metron mark: a ruler with ticks (same drawing as the app logo)
+      const k = 17 / 24, mx = sx + 6, my = sy + (sh - 17) / 2;
+      doc.setLineWidth(0.7);
+      doc.setLineCap('round');
+      doc.roundedRect(mx + 2.5 * k, my + 7 * k, 19 * k, 10 * k, 2 * k, 2 * k, 'S');
+      [[7, 4], [11, 6], [15, 4], [19, 6]].forEach(t => doc.line(mx + t[0] * k, my + 7 * k, mx + t[0] * k, my + (7 + t[1]) * k));
+      // Text
+      const tx = sx + 29;
+      text('METRON', tx, sy + 12, 17, 'bold', ink2, { charSpace: 0.8 });
+      doc.setLineWidth(0.25);
+      doc.line(tx, sy + 15, sx + sw - 6, sy + 15);
+      text('AUTHORIZED BY METRON', tx, sy + 20, 7.5, 'bold', ink2, { charSpace: 0.45 });
+      text(short(now) + ', ' + now.getFullYear() + '  ' + pad(now.getHours()) + ':' + pad(now.getMinutes()), tx, sy + 25, 8.5, 'normal', ink2);
+    }
 
     // Footer on every page
     const pages = doc.getNumberOfPages();
@@ -295,7 +336,9 @@
       const result = buildPdf(jsPDF, window.MetronPdfFonts, {
         mode, tx, startDay: M.S.startDay, currency: M.S.currency,
         name: (document.querySelector('#who') || {}).textContent || '',
-        savings: savedNow()
+        savings: savedNow(),
+        opening: M.S.opening,
+        held: window.MetronSavings ? window.MetronSavings.heldAll() : 0
       });
       if (!result) { M.toast('No transactions in this period.', true); return; }
       await deliver(result);
