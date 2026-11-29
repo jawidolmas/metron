@@ -26,13 +26,14 @@
   // ---------- Weekly numbers ----------
   // sums[0] = this week so far, sums[1] = last week, ... sums[4].
   // lastSame = last week's spending up to the same weekday, for a fair comparison.
+  // Payments marked "outside limits" are left out, like on the Overview page. `outside` is this week's total of them.
   function weekData() {
     const { S, cents } = M();
     const now = new Date(), wk0 = weekStart(now);
     const elapsed = Math.round((startOfDay(now) - wk0) / DAY) + 1; // 1 (Mon) .. 7 (Sun)
     const cutoff = addDays(wk0, elapsed - 7);
     const sums = [0, 0, 0, 0, 0];
-    let lastSame = 0, earliest = null;
+    let lastSame = 0, outside = 0, earliest = null;
     for (const t of S.tx) {
       const d = new Date(t.transaction_date);
       if (!earliest || d < earliest) earliest = d;
@@ -40,10 +41,11 @@
       const back = Math.round((wk0 - weekStart(d)) / (7 * DAY));
       if (back < 0 || back > 4) continue;
       const c = cents(t.amount);
+      if (t.outside_limits) { if (back === 0) outside += c; continue; }
       sums[back] += c;
       if (back === 1 && d < cutoff) lastSame += c;
     }
-    return { elapsed, wk0, cutoff, sums, lastSame, earliest };
+    return { elapsed, wk0, cutoff, sums, lastSame, outside, earliest };
   }
 
   // ---------- Overview tab ----------
@@ -72,6 +74,11 @@
         (left >= 0 ? money(left) + ' left' : money(-left) + ' over')));
     } else {
       hero.append(el('span', 'warn', 'Set a weekly budget in Settings to track progress.'));
+    }
+    if (w.outside > 0) {
+      const note = el('span', 'lbl', money(w.outside) + ' spent outside your limit this week is not counted here.');
+      note.style.marginTop = '8px';
+      hero.append(note);
     }
     root.append(hero);
 
