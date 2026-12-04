@@ -176,7 +176,7 @@
           x.payment_method || '-',
           cap(x.purchase_type) || '-',
           x.reason || '-',
-          out && x.outside_limits ? 'Not counted' : '-',
+          out && x.outside_limits ? 'Not counted' : out && x.fixed_cost_id ? 'Monthly only' : '-',
           (out ? '-' : '+') + num(x.c)
         ];
       });
