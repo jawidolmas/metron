@@ -42,6 +42,7 @@
       if (back < 0 || back > 4) continue;
       const c = cents(t.amount);
       if (t.outside_limits) { if (back === 0) outside += c; continue; }
+      if (t.fixed_cost_id) continue; // monthly fixed costs are not part of the weekly limit
       sums[back] += c;
       if (back === 1 && d < cutoff) lastSame += c;
     }
