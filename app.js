@@ -115,6 +115,10 @@
     S.tx = t.data;
     if (f.error) console.warn('Fixed costs not loaded:', f.error.message);
     S.fixed = f.data || [];
+    if (await chargeFixed()) {
+      const t2 = await sb.from('transactions').select('*').order('transaction_date', { ascending: false }).limit(1000);
+      if (!t2.error) S.tx = t2.data;
+    }
     if (s.data) {
       S.opening = cents(s.data.opening_balance || 0);
       S.budget = cents(s.data.monthly_budget);
@@ -130,6 +134,46 @@
     await window.MetronSavings?.load();
     sortCategories();
     render();
+  }
+
+  // ---------- Fixed costs: charged automatically on their renewal day ----------
+  // Renewal dates after `base` (the last charged date, or the day the cost was added) up to today.
+  // A day like the 31st becomes the last day of shorter months.
+  function fixedDueDates(renewDay, base, today) {
+    const out = [];
+    let y = base.getFullYear(), m = base.getMonth();
+    for (let i = 0; i < 48; i++, m++) {
+      if (m > 11) { m = 0; y++; }
+      const d = new Date(y, m, Math.min(renewDay, new Date(y, m + 1, 0).getDate()));
+      if (d > today) break;
+      if (d > base) out.push(d);
+    }
+    return out;
+  }
+  const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+
+  // Adds one expense per missed renewal. Returns true when something was added.
+  async function chargeFixed() {
+    const n = new Date(), today = new Date(n.getFullYear(), n.getMonth(), n.getDate());
+    let added = false;
+    for (const c of S.fixed) {
+      if (!('last_charged' in c) || !c.last_charged) continue; // the database column is not there yet
+      const [by, bm, bd] = c.last_charged.split('-').map(Number);
+      const due = fixedDueDates(c.renew_day, new Date(by, bm - 1, bd), today);
+      if (!due.length) continue;
+      const rows = due.map(d => ({
+        user_id: S.user.id, type: 'expense', amount: Math.round(Number(c.amount) * 100) / 100,
+        category: 'Subscriptions', description: c.name, reason: 'Fixed cost, charged automatically',
+        fixed_cost_id: c.id, transaction_date: new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), 9)).toISOString()
+      }));
+      // The unique index on (fixed_cost_id, transaction_date) stops two devices from charging the same renewal twice.
+      const r = await sb.from('transactions').upsert(rows, { onConflict: 'fixed_cost_id,transaction_date', ignoreDuplicates: true });
+      if (r.error) { console.warn('Fixed cost not charged:', r.error.message); continue; }
+      const u = await sb.from('fixed_costs').update({ last_charged: ymd(due[due.length - 1]) }).eq('id', c.id);
+      if (u.error) console.warn('Fixed cost date not saved:', u.error.message);
+      added = true;
+    }
+    return added;
   }
 
   function periodStart() {
@@ -195,6 +239,7 @@
     kv('Need, want or impulse', t.purchase_type ? t.purchase_type[0].toUpperCase() + t.purchase_type.slice(1) : '');
     kv('Reason', t.reason);
     if (out && t.outside_limits) kv('Limits', 'Not counted');
+    else if (out && t.fixed_cost_id) kv('Limits', 'Monthly only (fixed cost, charged automatically)');
     const acts = el('div', 'dactions');
     const ed = el('button', 'primary', 'Edit');
     ed.type = 'button';
@@ -221,6 +266,8 @@
       // One-off costs (dorm fee, shampoo) leave the balance but never count toward the limits.
       if (t.outside_limits) continue;
       if (d >= p0) spent += c;
+      // Fixed costs (YouTube, iCloud) renew once a month: they count toward the month, not the day or the week.
+      if (t.fixed_cost_id) continue;
       if (d >= day0) today += c;
       if (d >= wk0) week += c;
     }
