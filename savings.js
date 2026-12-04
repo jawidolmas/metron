@@ -151,7 +151,7 @@
           let v = 0;
           for (const t of S.tx) {
             const d = new Date(t.transaction_date);
-            if (t.type === 'expense' && !t.outside_limits && d >= lw && d < wk0) v += cts(t.amount);
+            if (t.type === 'expense' && !t.outside_limits && !t.fixed_cost_id && d >= lw && d < wk0) v += cts(t.amount);
           }
           const gap = S.weekly - v;
           if (gap >= S.weekly * 0.05)
